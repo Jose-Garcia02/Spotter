@@ -1,34 +1,64 @@
 package com.josegarcia.appgym.ui.splits
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.*
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.ui.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.*
-import androidx.compose.ui.text.style.*
-import androidx.compose.ui.unit.*
-import com.josegarcia.appgym.data.database.*
-import com.josegarcia.appgym.data.tables.*
-import com.josegarcia.appgym.ui.shared.*
-import com.josegarcia.appgym.ui.splits.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.josegarcia.appgym.data.database.AppDatabase
+import com.josegarcia.appgym.data.database.InitialData
+import com.josegarcia.appgym.data.tables.ExerciseCatalog
+import com.josegarcia.appgym.data.tables.Routine
+import com.josegarcia.appgym.data.tables.RoutineExercise
+import com.josegarcia.appgym.ui.shared.SpotterConfirmDialog
+import com.josegarcia.appgym.ui.shared.SpotterEmptyState
+import com.josegarcia.appgym.ui.shared.SpotterInputDialog
+import com.josegarcia.appgym.ui.shared.SpotterTopBar
+import com.josegarcia.appgym.ui.theme.LocalIsDarkTheme
 import com.josegarcia.appgym.util.Constants
 import com.josegarcia.appgym.util.ExerciseUtils
+import com.josegarcia.appgym.util.RoutineColor
 import kotlinx.coroutines.launch
+
+private val CardShape = RoundedCornerShape(16.dp)
+private val ControlShape = RoundedCornerShape(10.dp)
+private val SearchBarShape = RoundedCornerShape(24.dp)
+private val ActionButtonShape = RoundedCornerShape(16.dp)
+
+private const val PICKER_FILTER_ALL = "Todos"
+private const val PICKER_DEFAULT_MUSCLE = "Otro"
 
 val ROUTINE_TEMPLATE_LABELS: List<String> = listOf(
     "Arnold: Pecho / Espalda",
@@ -148,6 +178,52 @@ fun resolveTemplateRoutineNames(
     return updated
 }
 
+internal fun removeDayAt(
+    routines: List<Routine>,
+    exercisesByRoutine: Map<Int, List<RoutineExercise>>,
+    dayIndex: Int
+): Pair<List<Routine>, Map<Int, List<RoutineExercise>>> {
+    if (routines.size <= 1 || dayIndex !in routines.indices) {
+        return routines to exercisesByRoutine
+    }
+    val newRoutines = routines.filterIndexed { index, _ -> index != dayIndex }
+    val newExercises = LinkedHashMap<Int, List<RoutineExercise>>(newRoutines.size)
+    var targetIdx = 0
+    for (oldIdx in routines.indices) {
+        if (oldIdx == dayIndex) continue
+        newExercises[targetIdx] = exercisesByRoutine[oldIdx].orEmpty()
+        targetIdx++
+    }
+    return newRoutines to newExercises
+}
+
+@Immutable
+private data class EditorExerciseUiModel(
+    val key: String,
+    val name: String,
+    val targetSets: Int,
+    val unitLabel: String
+)
+
+@Immutable
+private data class EditorDayUiModel(
+    val key: String,
+    val name: String,
+    val summaryText: String,
+    val exercises: List<EditorExerciseUiModel>
+)
+
+@Immutable
+private data class PickerExerciseItem(
+    val name: String,
+    val muscleTag: String,
+    val unitLabel: String,
+    val rawUnit: String?,
+    val searchName: String,
+    val searchMuscle: String
+)
+
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun SplitEditorHost(
     initialData: SplitEditorData,
@@ -162,20 +238,17 @@ fun SplitEditorHost(
     var routines by remember { mutableStateOf(initialData.routines) }
     var exercisesByRoutine by remember { mutableStateOf(initialData.exercisesByRoutine) }
     var deletedExercises by remember { mutableStateOf<List<RoutineExercise>>(emptyList()) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    var deletedRoutines by remember { mutableStateOf<List<Routine>>(emptyList()) }
+    var showDiscardExitDialog by remember { mutableStateOf(false) }
+    var showRevertDialog by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
-    val catalog by remember {
-        AppDatabase.getDatabase(context).exerciseCatalogDao().getAllActive()
-    }.observeAsState(initial = emptyList())
-    val catalogUnits = remember(catalog) {
-        catalog.associate { it.name.trim().lowercase() to it.defaultUnit }
-    }
-
-    val hasUnsavedChanges =
+    val hasUnsavedChanges = remember(routines, exercisesByRoutine, deletedExercises, deletedRoutines) {
         routines != initialData.routines ||
             exercisesByRoutine != initialData.exercisesByRoutine ||
-            deletedExercises.isNotEmpty()
+            deletedExercises.isNotEmpty() ||
+            deletedRoutines.isNotEmpty()
+    }
 
     LaunchedEffect(isExisting, splitName, routines, exercisesByRoutine) {
         if (!isExisting) {
@@ -186,7 +259,7 @@ fun SplitEditorHost(
     val handleBack: () -> Unit = {
         if (!isSaving) {
             if (hasUnsavedChanges) {
-                showDiscardDialog = true
+                showDiscardExitDialog = true
             } else {
                 if (!isExisting) {
                     SplitDraftManager.getInstance().clear()
@@ -201,7 +274,7 @@ fun SplitEditorHost(
     }
 
     SplitEditorContent(
-        title = "$titlePrefix ${splitName.ifBlank { "Rutina" }}",
+        title = splitName.ifBlank { "Rutina" },
         splitName = splitName,
         onSplitNameChange = {},
         routines = routines,
@@ -225,8 +298,18 @@ fun SplitEditorHost(
                 val current = exercisesByRoutine[routineIndex].orEmpty()
                 var order = current.size + 1
                 val added = names.map { name ->
-                    val catalogUnit = catalogUnits[name.trim().lowercase()]
-                    val unit = ExerciseUtils.resolveDefaultUnit(name, catalogUnit)
+                    val unit = ExerciseUtils.resolveDefaultUnit(name, null)
+                    RoutineExercise(0, name, order++, ExerciseUtils.DEFAULT_TARGET_SETS, unit)
+                }
+                exercisesByRoutine = exercisesByRoutine + (routineIndex to (current + added))
+            }
+        },
+        onAddExerciseItems = { routineIndex, items ->
+            if (routineIndex in routines.indices) {
+                val current = exercisesByRoutine[routineIndex].orEmpty()
+                var order = current.size + 1
+                val added = items.map { (name, defaultUnit) ->
+                    val unit = ExerciseUtils.resolveDefaultUnit(name, defaultUnit)
                     RoutineExercise(0, name, order++, ExerciseUtils.DEFAULT_TARGET_SETS, unit)
                 }
                 exercisesByRoutine = exercisesByRoutine + (routineIndex to (current + added))
@@ -249,13 +332,33 @@ fun SplitEditorHost(
                 deletedExercises = deletedExercises + exercise
             }
         },
-        onLoadTemplate = { routineIndex, templateKey ->
-            if (routineIndex in routines.indices) {
-                val currentExercises = exercisesByRoutine[routineIndex].orEmpty()
-                val added = buildTemplateExercises(templateKey, currentExercises.size)
-                exercisesByRoutine = exercisesByRoutine + (routineIndex to (currentExercises + added))
-                val baseName = determineTemplateBaseName(templateKey)
-                routines = resolveTemplateRoutineNames(routines, routineIndex, baseName)
+        onAddDay = {
+            val newIndex = routines.size
+            val newRoutine = Routine(
+                splitId = initialData.splitId,
+                name = "Día ${newIndex + 1}",
+                colorKey = RoutineColor.PRIMARY_ACCENT,
+                isSystem = false,
+                orderIndex = newIndex + 1
+            )
+            routines = routines + newRoutine
+            exercisesByRoutine = exercisesByRoutine + (newIndex to emptyList())
+        },
+        onDeleteDay = { dayIndex ->
+            if (routines.size > 1 && dayIndex in routines.indices) {
+                val removed = routines[dayIndex]
+                val (updatedRoutines, updatedExercises) = removeDayAt(routines, exercisesByRoutine, dayIndex)
+                routines = updatedRoutines
+                exercisesByRoutine = updatedExercises
+                if (isExisting && removed.id > 0) {
+                    deletedRoutines = deletedRoutines + removed
+                }
+            }
+        },
+        hasUnsavedChanges = hasUnsavedChanges,
+        onDiscardChanges = {
+            if (!isSaving && hasUnsavedChanges) {
+                showRevertDialog = true
             }
         },
         isSaving = isSaving,
@@ -271,8 +374,9 @@ fun SplitEditorHost(
                         routines = routines,
                         exercisesByRoutine = exercisesByRoutine,
                         isInitialSetup = isInitialSetup,
-                        onSaved = onSaved,
-                        deletedExercises = deletedExercises
+                        deletedExercises = deletedExercises,
+                        deletedRoutines = deletedRoutines,
+                        onSaved = onSaved
                     )
                 } else {
                     SplitWizardSupport.commitDraftToRoom(
@@ -285,23 +389,41 @@ fun SplitEditorHost(
                     )
                 }
             }
-        }
+        },
+        saveLabel = if (isExisting) "Guardar cambios" else "Guardar rutina"
     )
 
-    if (showDiscardDialog) {
+    if (showDiscardExitDialog) {
         SpotterConfirmDialog(
             title = "Cambios sin guardar",
             message = "Tienes cambios sin guardar en esta rutina. ¿Deseas salir y descartarlos?",
             confirmText = "Descartar",
             isDestructive = true,
             onConfirm = {
-                showDiscardDialog = false
+                showDiscardExitDialog = false
                 if (!isExisting) {
                     SplitDraftManager.getInstance().clear()
                 }
                 onBack()
             },
-            onDismiss = { showDiscardDialog = false }
+            onDismiss = { showDiscardExitDialog = false }
+        )
+    }
+
+    if (showRevertDialog) {
+        SpotterConfirmDialog(
+            title = "Descartar cambios",
+            message = "¿Seguro que deseas revertir todos los cambios sin guardar?",
+            confirmText = "Descartar",
+            isDestructive = true,
+            onConfirm = {
+                routines = initialData.routines
+                exercisesByRoutine = initialData.exercisesByRoutine
+                deletedExercises = emptyList()
+                deletedRoutines = emptyList()
+                showRevertDialog = false
+            },
+            onDismiss = { showRevertDialog = false }
         )
     }
 }
@@ -312,7 +434,6 @@ private data class PendingExerciseDelete(
     val exercise: RoutineExercise
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun SplitEditorContent(
@@ -326,122 +447,233 @@ fun SplitEditorContent(
     onAddExercises: (Int, List<String>) -> Unit,
     onUpdateExercise: (Int, Int, RoutineExercise) -> Unit,
     onDeleteExercise: (Int, Int, RoutineExercise) -> Unit,
-    onLoadTemplate: (Int, String) -> Unit,
+    onLoadTemplate: (Int, String) -> Unit = { _, _ -> },
     isSaving: Boolean,
     onBack: () -> Unit,
     onSave: () -> Unit,
-    saveLabel: String = "Guardar Rutina Final"
+    saveLabel: String = "Guardar rutina",
+    catalog: List<ExerciseCatalog> = emptyList(),
+    onAddDay: () -> Unit = {},
+    onDeleteDay: (Int) -> Unit = {},
+    hasUnsavedChanges: Boolean = false,
+    onDiscardChanges: () -> Unit = {},
+    onAddExerciseItems: ((Int, List<Pair<String, String?>>) -> Unit)? = null
 ) {
-    val context = LocalContext.current
-    var pendingDelete by remember { mutableStateOf<PendingExerciseDelete?>(null) }
-    var showExercisePicker by remember { mutableStateOf(false) }
-    var showTemplatePicker by remember { mutableStateOf(false) }
-    var dialogDay by remember { mutableStateOf(0) }
-
-    val catalog by remember {
-        AppDatabase.getDatabase(context).exerciseCatalogDao().getAllActive()
-    }.observeAsState(initial = emptyList())
-    val exerciseCatalogNames = remember(catalog) {
-        val names = catalog.map { it.name }.filter { it.isNotBlank() }.distinct()
-        if (names.isNotEmpty()) names else FALLBACK_EXERCISES
+    val isDark = LocalIsDarkTheme.current
+    val cardColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surface
     }
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val selectedTabBg = MaterialTheme.colorScheme.primaryContainer
+    val selectedTabText = MaterialTheme.colorScheme.onPrimaryContainer
+    val unselectedTabBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val unselectedTabText = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val dayModels = remember(routines, exercisesByRoutine) {
+        routines.mapIndexed { dayIndex, routine ->
+            val rawExercises = exercisesByRoutine[dayIndex].orEmpty()
+            var totalSets = 0
+            val exerciseModels = rawExercises.mapIndexed { exIndex, ex ->
+                val sets = ex.targetSets.coerceAtLeast(1)
+                totalSets += sets
+                EditorExerciseUiModel(
+                    key = "${exIndex}_${ex.id}_${ex.exerciseName}",
+                    name = ex.exerciseName ?: "",
+                    targetSets = sets,
+                    unitLabel = ExerciseUtils.formatUnitForEditor(ex.targetUnit)
+                )
+            }
+            val exLabel = if (exerciseModels.size == 1) "1 ejercicio" else "${exerciseModels.size} ejercicios"
+            val setLabel = if (totalSets == 1) "1 serie" else "$totalSets series"
+            EditorDayUiModel(
+                key = "${dayIndex}_${routine.id}",
+                name = routine.name?.takeIf { it.isNotBlank() } ?: "Día ${dayIndex + 1}",
+                summaryText = "$exLabel · $setLabel",
+                exercises = exerciseModels
+            )
+        }
+    }
+
+    var pendingDelete by remember { mutableStateOf<PendingExerciseDelete?>(null) }
+    var pendingDeleteDay by remember { mutableStateOf<Int?>(null) }
+    var showExercisePicker by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var pendingScrollToDay by remember { mutableStateOf<Int?>(null) }
+    var dialogDay by remember { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .imePadding()
     ) {
-        // Legacy activity_configure_split: 20sp bold title, 16dp padding, surface_dark background
-        Text(
-            text = title,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(16.dp)
+        SpotterTopBar(
+            title = title,
+            onBack = onBack,
+            actions = {
+                FilledTonalButton(
+                    onClick = {
+                        val targetIndex = routines.size
+                        onAddDay()
+                        pendingScrollToDay = targetIndex
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Día",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         )
 
-        if (routines.isEmpty()) {
+        if (dayModels.isEmpty()) {
             SpotterEmptyState(
                 icon = Icons.Default.FitnessCenter,
                 title = "Sin días configurados",
                 subtitle = "Agrega al menos un día para continuar",
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
             )
         } else {
             val pagerState = rememberPagerState(
                 initialPage = 0,
-                pageCount = { routines.size }
+                pageCount = { dayModels.size }
             )
+            val tabListState = rememberLazyListState()
             val scope = rememberCoroutineScope()
-            val currentDay = pagerState.currentPage.coerceIn(0, routines.size - 1)
+            val currentDay = pagerState.currentPage.coerceIn(0, dayModels.lastIndex)
 
-            ScrollableTabRow(
-                selectedTabIndex = currentDay,
-                edgePadding = 0.dp,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary,
-                indicator = { tabPositions ->
-                    if (currentDay < tabPositions.size) {
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(tabPositions[currentDay]),
-                            height = 3.dp,
-                            color = MaterialTheme.colorScheme.primary
+            LaunchedEffect(currentDay) {
+                tabListState.animateScrollToItem(currentDay)
+            }
+
+            LaunchedEffect(pendingScrollToDay, dayModels.size) {
+                val target = pendingScrollToDay
+                if (target != null && target in dayModels.indices) {
+                    pagerState.animateScrollToPage(target)
+                    pendingScrollToDay = null
+                }
+            }
+
+            LaunchedEffect(dayModels.size) {
+                if (pagerState.currentPage > dayModels.lastIndex) {
+                    pagerState.scrollToPage(dayModels.lastIndex)
+                }
+            }
+
+            LazyRow(
+                state = tabListState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(
+                    items = dayModels,
+                    key = { _, day -> day.key },
+                    contentType = { _, _ -> "day_tab" }
+                ) { index, day ->
+                    val selected = index == currentDay
+                    Box(
+                        modifier = Modifier
+                            .clip(ControlShape)
+                            .background(if (selected) selectedTabBg else unselectedTabBg)
+                            .clickable {
+                                scope.launch {
+                                    pagerState.animateScrollToPage(index)
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = day.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) selectedTabText else unselectedTabText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                },
-                divider = {}
-            ) {
-                routines.forEachIndexed { index, routine ->
-                    Tab(
-                        selected = index == currentDay,
-                        onClick = {
-                            scope.launch {
-                                pagerState.animateScrollToPage(index)
-                            }
-                        },
-                        text = {
-                            Text(
-                                text = routine.name?.takeIf { it.isNotBlank() } ?: "Día ${index + 1}",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        selectedContentColor = MaterialTheme.colorScheme.primary,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 0,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) { page ->
-                val routine = routines.getOrNull(page)
-                if (routine != null) {
-                    val exercises = exercisesByRoutine[page].orEmpty()
+                val dayModel = dayModels.getOrNull(page)
+                if (dayModel != null) {
+                    val onDecrement: (Int) -> Unit = remember(page, exercisesByRoutine) {
+                        { exIndex ->
+                            exercisesByRoutine[page]?.getOrNull(exIndex)?.let { ex ->
+                                val nextSets = (ex.targetSets.coerceAtLeast(1) - 1).coerceAtLeast(1)
+                                if (nextSets != ex.targetSets) {
+                                    onUpdateExercise(page, exIndex, ex.copy(targetSets = nextSets))
+                                }
+                            }
+                        }
+                    }
+                    val onIncrement: (Int) -> Unit = remember(page, exercisesByRoutine) {
+                        { exIndex ->
+                            exercisesByRoutine[page]?.getOrNull(exIndex)?.let { ex ->
+                                val nextSets = (ex.targetSets.coerceAtLeast(1) + 1).coerceAtMost(20)
+                                if (nextSets != ex.targetSets) {
+                                    onUpdateExercise(page, exIndex, ex.copy(targetSets = nextSets))
+                                }
+                            }
+                        }
+                    }
+                    val onCycleUnit: (Int) -> Unit = remember(page, exercisesByRoutine) {
+                        { exIndex ->
+                            exercisesByRoutine[page]?.getOrNull(exIndex)?.let { ex ->
+                                onUpdateExercise(
+                                    page,
+                                    exIndex,
+                                    ex.copy(targetUnit = ExerciseUtils.nextEditorUnit(ex.targetUnit))
+                                )
+                            }
+                        }
+                    }
+                    val onDeleteItem: (Int) -> Unit = remember(page, exercisesByRoutine) {
+                        { exIndex ->
+                            exercisesByRoutine[page]?.getOrNull(exIndex)?.let { ex ->
+                                pendingDelete = PendingExerciseDelete(page, exIndex, ex)
+                            }
+                        }
+                    }
+
                     DayEditorPage(
-                        routine = routine,
-                        exercises = exercises,
-                        onRoutineNameChange = { newName -> onRoutineNameChange(page, newName) },
-                        onUpdateExercise = { exerciseIndex, updated ->
-                            onUpdateExercise(page, exerciseIndex, updated)
-                        },
-                        onDeleteExercise = { exerciseIndex, exercise ->
-                            pendingDelete = PendingExerciseDelete(page, exerciseIndex, exercise)
-                        },
-                        onOpenTemplatePicker = {
+                        day = dayModel,
+                        canDeleteDay = dayModels.size > 1,
+                        cardColor = cardColor,
+                        borderColor = borderColor,
+                        onRenameDay = {
                             dialogDay = page
-                            showTemplatePicker = true
+                            showRenameDialog = true
                         },
+                        onDeleteDay = {
+                            pendingDeleteDay = page
+                        },
+                        onDecrement = onDecrement,
+                        onIncrement = onIncrement,
+                        onCycleUnit = onCycleUnit,
+                        onDeleteExercise = onDeleteItem,
                         onOpenExercisePicker = {
                             dialogDay = page
                             showExercisePicker = true
@@ -450,60 +682,148 @@ fun SplitEditorContent(
                 }
             }
 
-            // Legacy activity_configure_split: "Guardar Rutina Final", 16dp margin, primary background
-            Button(
-                onClick = onSave,
-                enabled = !isSaving && routines.isNotEmpty(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                tonalElevation = 0.dp
             ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (hasUnsavedChanges) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onDiscardChanges,
+                                enabled = !isSaving,
+                                shape = ActionButtonShape,
+                                modifier = Modifier
+                                    .weight(0.4f)
+                                    .height(52.dp)
+                            ) {
+                                Text(
+                                    text = "Descartar",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp
+                                )
+                            }
+                            Button(
+                                onClick = onSave,
+                                enabled = !isSaving && routines.isNotEmpty(),
+                                shape = ActionButtonShape,
+                                modifier = Modifier
+                                    .weight(0.6f)
+                                    .height(52.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                if (isSaving) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(
+                                    text = saveLabel,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onSave,
+                            enabled = !isSaving && routines.isNotEmpty(),
+                            shape = ActionButtonShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            if (isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = saveLabel,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
                 }
-                Text(text = saveLabel)
             }
         }
     }
 
     if (showExercisePicker) {
-        ExercisePickerDialog(
-            items = exerciseCatalogNames,
+        LazyExercisePickerDialog(
+            providedCatalog = catalog,
             onDismiss = { showExercisePicker = false },
-            onConfirm = { selected ->
-                if (selected.isNotEmpty()) {
-                    onAddExercises(dialogDay, selected)
+            onConfirm = { selectedItems ->
+                if (selectedItems.isNotEmpty()) {
+                    if (onAddExerciseItems != null) {
+                        onAddExerciseItems(dialogDay, selectedItems.map { it.name to it.rawUnit })
+                    } else {
+                        onAddExercises(dialogDay, selectedItems.map { it.name })
+                    }
                 }
                 showExercisePicker = false
             }
         )
     }
 
-    if (showTemplatePicker) {
-        TemplatePickerDialog(
-            onSelect = { index ->
-                val templateKey = ROUTINE_TEMPLATE_VALUES.getOrNull(index)
-                if (templateKey != null) {
-                    onLoadTemplate(dialogDay, templateKey)
-                }
+    if (showRenameDialog) {
+        SpotterInputDialog(
+            title = "Renombrar día",
+            initialValue = routines.getOrNull(dialogDay)?.name ?: "",
+            placeholder = "Ej. Upper A, Pierna...",
+            confirmText = "Guardar",
+            onConfirm = { newName ->
+                onRoutineNameChange(dialogDay, newName)
+                showRenameDialog = false
             },
-            onDismiss = { showTemplatePicker = false }
+            onDismiss = { showRenameDialog = false }
+        )
+    }
+
+    pendingDeleteDay?.let { dayIndex ->
+        val dayName = dayModels.getOrNull(dayIndex)?.name ?: "Día ${dayIndex + 1}"
+        SpotterConfirmDialog(
+            title = "Eliminar día",
+            message = "¿Seguro que deseas eliminar \"$dayName\" y todos sus ejercicios?",
+            confirmText = "Eliminar",
+            isDestructive = true,
+            onConfirm = {
+                onDeleteDay(dayIndex)
+                pendingDeleteDay = null
+            },
+            onDismiss = { pendingDeleteDay = null }
         )
     }
 
     pendingDelete?.let { pending ->
         SpotterConfirmDialog(
-            title = "Eliminar Ejercicio",
-            message = "¿Estás seguro de eliminar ${pending.exercise.exerciseName}?",
+            title = "Eliminar ejercicio",
+            message = "¿Estás seguro de eliminar \"${pending.exercise.exerciseName}\"?",
             confirmText = "Eliminar",
             isDestructive = true,
             onConfirm = {
@@ -515,344 +835,492 @@ fun SplitEditorContent(
     }
 }
 
+private fun buildPickerItems(catalog: List<ExerciseCatalog>): List<PickerExerciseItem> {
+    if (catalog.isEmpty()) {
+        return FALLBACK_EXERCISES.map { name ->
+            val unit = ExerciseUtils.formatUnitForEditor(ExerciseUtils.resolveDefaultUnit(name, null))
+            PickerExerciseItem(
+                name = name,
+                muscleTag = PICKER_DEFAULT_MUSCLE,
+                unitLabel = unit,
+                rawUnit = null,
+                searchName = name.lowercase(),
+                searchMuscle = PICKER_DEFAULT_MUSCLE.lowercase()
+            )
+        }
+    }
+    val byName = LinkedHashMap<String, PickerExerciseItem>()
+    catalog.forEach { entry ->
+        val trimmed = entry.name.trim()
+        if (trimmed.isEmpty()) return@forEach
+        val key = trimmed.lowercase()
+        if (key !in byName) {
+            val muscle = entry.muscleTag.trim().ifBlank { PICKER_DEFAULT_MUSCLE }
+            val unit = ExerciseUtils.formatUnitForEditor(ExerciseUtils.resolveDefaultUnit(trimmed, entry.defaultUnit))
+            byName[key] = PickerExerciseItem(
+                name = trimmed,
+                muscleTag = muscle,
+                unitLabel = unit,
+                rawUnit = entry.defaultUnit,
+                searchName = key,
+                searchMuscle = muscle.lowercase()
+            )
+        }
+    }
+    return byName.values.sortedBy { it.searchName }
+}
+
 @Composable
 private fun DayEditorPage(
-    routine: Routine,
-    exercises: List<RoutineExercise>,
-    onRoutineNameChange: (String) -> Unit,
-    onUpdateExercise: (Int, RoutineExercise) -> Unit,
-    onDeleteExercise: (Int, RoutineExercise) -> Unit,
-    onOpenTemplatePicker: () -> Unit,
+    day: EditorDayUiModel,
+    canDeleteDay: Boolean,
+    cardColor: Color,
+    borderColor: Color,
+    onRenameDay: () -> Unit,
+    onDeleteDay: () -> Unit,
+    onDecrement: (Int) -> Unit,
+    onIncrement: (Int) -> Unit,
+    onCycleUnit: (Int) -> Unit,
+    onDeleteExercise: (Int) -> Unit,
     onOpenExercisePicker: () -> Unit
 ) {
-    val routineName = routine.name ?: ""
-
     Column(modifier = Modifier.fillMaxSize()) {
-        // Legacy fragment_day_editor: routine name row, 16dp padding, 18sp bold name editor
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(16.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BasicTextField(
-                value = routineName,
-                onValueChange = onRoutineNameChange,
-                singleLine = true,
-                textStyle = TextStyle(
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.weight(1f),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (routineName.isEmpty()) {
-                            Text(
-                                text = "Nombre del Día (ej. Brazo)",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        innerTextField()
-                    }
-                }
-            )
-            Icon(
-                imageVector = Icons.Default.Edit,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            if (exercises.isEmpty()) {
-                // Legacy layoutEmptyState: centered text + "Cargar Plantilla (Híbrido)" button
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Día sin ejercicios",
-                        fontSize = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = onOpenTemplatePicker,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(ControlShape)
+                    .clickable(onClick = onRenameDay)
+                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = day.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = "Cambiar nombre del día",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = day.summaryText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = if (canDeleteDay) 0.dp else 8.dp)
+                )
+                if (canDeleteDay) {
+                    IconButton(
+                        onClick = onDeleteDay,
+                        modifier = Modifier.size(34.dp)
                     ) {
-                        Text(text = "Cargar Plantilla (Híbrido)")
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 8.dp,
-                        top = 8.dp,
-                        end = 8.dp,
-                        bottom = 80.dp
-                    )
-                ) {
-                    itemsIndexed(
-                        items = exercises,
-                        key = { index, exercise -> "${index}_${exercise.id}_${exercise.exerciseName}" }
-                    ) { exerciseIndex, exercise ->
-                        ExerciseEditorRow(
-                            exercise = exercise,
-                            onUpdate = { updated -> onUpdateExercise(exerciseIndex, updated) },
-                            onDelete = { onDeleteExercise(exerciseIndex, exercise) }
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Eliminar día",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
+        }
 
-            // Legacy fabAddExercise: bottom|end, 16dp margin, vivid_green background, white add icon
-            FloatingActionButton(
-                onClick = onOpenExercisePicker,
-                containerColor = MaterialTheme.colorScheme.secondary,
-                contentColor = Color.White,
+        if (day.exercises.isEmpty()) {
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                SpotterEmptyState(
+                    icon = Icons.Default.FitnessCenter,
+                    title = "Día sin ejercicios",
+                    subtitle = "Añade los ejercicios que quieres entrenar este día."
+                )
+                FilledTonalButton(onClick = onOpenExercisePicker) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Añadir ejercicios")
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, top = 2.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(
+                    items = day.exercises,
+                    key = { _, item -> item.key },
+                    contentType = { _, _ -> "exercise" }
+                ) { exerciseIndex, item ->
+                    ExerciseEditorCard(
+                        item = item,
+                        exerciseIndex = exerciseIndex,
+                        cardColor = cardColor,
+                        borderColor = borderColor,
+                        onDecrement = onDecrement,
+                        onIncrement = onIncrement,
+                        onCycleUnit = onCycleUnit,
+                        onDelete = onDeleteExercise
+                    )
+                }
+                item(key = "add_exercise_footer", contentType = "footer") {
+                    FilledTonalButton(
+                        onClick = onOpenExercisePicker,
+                        shape = ControlShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .height(46.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Añadir ejercicios",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseEditorCard(
+    item: EditorExerciseUiModel,
+    exerciseIndex: Int,
+    cardColor: Color,
+    borderColor: Color,
+    onDecrement: (Int) -> Unit,
+    onIncrement: (Int) -> Unit,
+    onCycleUnit: (Int) -> Unit,
+    onDelete: (Int) -> Unit
+) {
+    val canDecrease = item.targetSets > 1
+    val canIncrease = item.targetSets < 20
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(cardColor)
+            .border(1.dp, borderColor, CardShape)
+            .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = item.name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        Row(
+            modifier = Modifier
+                .clip(ControlShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clickable(enabled = canDecrease) { onDecrement(exerciseIndex) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Remove,
+                    contentDescription = "Menos series",
+                    tint = if (canDecrease) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    },
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = "${item.targetSets}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(min = 20.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clickable(enabled = canIncrease) { onIncrement(exerciseIndex) },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = "Agregar Ejercicio"
+                    contentDescription = "Más series",
+                    tint = if (canIncrease) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    },
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
-    }
-}
 
-@Composable
-private fun ExerciseEditorRow(
-    exercise: RoutineExercise,
-    onUpdate: (RoutineExercise) -> Unit,
-    onDelete: () -> Unit
-) {
-    var setsText by remember(exercise.id, exercise.exerciseName, exercise.order) {
-        mutableStateOf(exercise.targetSets.toString())
-    }
+        Spacer(modifier = Modifier.width(6.dp))
 
-    // Legacy item_edit_routine_exercise: 16dp padding, card background, 12dp corners
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = setupCardColor(),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
-    ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .clip(ControlShape)
+                .background(MaterialTheme.colorScheme.secondaryContainer)
+                .clickable { onCycleUnit(exerciseIndex) }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = item.unitLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1
+            )
+        }
+
+        Spacer(modifier = Modifier.width(2.dp))
+
+        IconButton(
+            onClick = { onDelete(exerciseIndex) },
+            modifier = Modifier.size(32.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.FitnessCenter,
-                contentDescription = "Icono Ejercicio",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
+                imageVector = Icons.Default.DeleteOutline,
+                contentDescription = "Eliminar ${item.name}",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = exercise.exerciseName ?: "",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Row(
-                modifier = Modifier.padding(start = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BasicTextField(
-                    value = setsText,
-                    onValueChange = { value ->
-                        val digits = value.filter { it.isDigit() }
-                        if (digits.length <= 2) {
-                            setsText = digits
-                            val parsed = digits.toIntOrNull()
-                            if (parsed != null && parsed > 0 && parsed != exercise.targetSets) {
-                                onUpdate(exercise.copy(targetSets = parsed))
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
-                    ),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.width(40.dp),
-                    decorationBox = { innerTextField ->
-                        Box(
-                            modifier = Modifier.width(40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (setsText.isEmpty()) {
-                                Text(
-                                    text = "#",
-                                    fontSize = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                )
-                            }
-                            innerTextField()
-                        }
-                    }
-                )
-                Text(
-                    text = "x",
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 2.dp)
-                )
-                Button(
-                    onClick = {
-                        onUpdate(exercise.copy(targetUnit = ExerciseUtils.nextEditorUnit(exercise.targetUnit)))
-                    },
-                    modifier = Modifier
-                        .padding(start = 4.dp)
-                        .width(48.dp)
-                        .height(32.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = setupCardColor(),
-                        contentColor = MaterialTheme.colorScheme.primary
-                    )
-                ) {
-                    Text(
-                        text = ExerciseUtils.formatUnitForEditor(exercise.targetUnit),
-                        fontSize = 12.sp,
-                        maxLines = 1
-                    )
-                }
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = "Eliminar Ejercicio",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun TemplatePickerDialog(
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit
+private fun LazyExercisePickerDialog(
+    providedCatalog: List<ExerciseCatalog>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<PickerExerciseItem>) -> Unit
 ) {
+    val context = LocalContext.current
+    val dbCatalog by if (providedCatalog.isEmpty()) {
+        remember(context) {
+            AppDatabase.getDatabase(context).exerciseCatalogDao().getAllActive()
+        }.observeAsState(initial = emptyList())
+    } else {
+        rememberUpdatedState(providedCatalog)
+    }
+    val items = remember(dbCatalog) { buildPickerItems(dbCatalog) }
+
+    val isDark = LocalIsDarkTheme.current
+    val containerColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+
+    var query by remember { mutableStateOf("") }
+    var selectedMuscle by remember { mutableStateOf(PICKER_FILTER_ALL) }
+    val selected = remember { mutableStateListOf<PickerExerciseItem>() }
+
+    val muscleFilters = remember(items) {
+        val seen = LinkedHashMap<String, String>()
+        items.forEach { seen.putIfAbsent(it.searchMuscle, it.muscleTag) }
+        val sorted = seen.values.sortedWith(
+            compareBy<String> { it.equals(PICKER_DEFAULT_MUSCLE, ignoreCase = true) }
+                .thenBy { it.lowercase() }
+        )
+        listOf(PICKER_FILTER_ALL) + sorted
+    }
+
+    val filtered = remember(items, query, selectedMuscle) {
+        val search = query.trim().lowercase()
+        val hasMuscle = selectedMuscle != PICKER_FILTER_ALL
+        if (!hasMuscle && search.isEmpty()) {
+            items
+        } else {
+            items.filter { item ->
+                val matchesMuscle = !hasMuscle || item.searchMuscle.equals(selectedMuscle, ignoreCase = true)
+                val matchesQuery = search.isEmpty() ||
+                    item.searchName.contains(search) ||
+                    item.searchMuscle.contains(search)
+                matchesMuscle && matchesQuery
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = containerColor,
         title = {
             Text(
-                text = "Seleccionar Plantilla Base",
+                text = "Añadir ejercicios",
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
-            LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                itemsIndexed(ROUTINE_TEMPLATE_LABELS) { index, item ->
-                    Text(
-                        text = item,
-                        fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onSelect(index)
-                                onDismiss()
-                            }
-                            .padding(vertical = 12.dp, horizontal = 4.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 46.dp)
+                        .clip(SearchBarShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
-                    if (index < ROUTINE_TEMPLATE_LABELS.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                        decorationBox = { innerTextField ->
+                            Box {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = "Buscar ejercicio...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = { query = "" },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Limpiar búsqueda",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    text = "Cancelar",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    )
-}
 
-@Composable
-private fun ExercisePickerDialog(
-    items: List<String>,
-    onDismiss: () -> Unit,
-    onConfirm: (List<String>) -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    val selected = remember { mutableStateListOf<String>() }
-    val filtered = remember(items, query) {
-        if (query.isBlank()) items else items.filter { it.contains(query.trim(), ignoreCase = true) }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = "Seleccionar Ejercicios", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Buscar ejercicio...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Spacer(modifier = Modifier.height(8.dp))
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(
+                        items = muscleFilters,
+                        key = { it },
+                        contentType = { "picker_muscle" }
+                    ) { muscle ->
+                        FilterChip(
+                            selected = selectedMuscle == muscle,
+                            onClick = { selectedMuscle = muscle },
+                            label = { Text(muscle) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
                 if (filtered.isEmpty()) {
                     Text(
                         text = "Sin resultados",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp)
+                        modifier = Modifier.padding(vertical = 20.dp)
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                        items(filtered) { name ->
-                            val checked = selected.contains(name)
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                        items(
+                            items = filtered,
+                            key = { it.searchName },
+                            contentType = { "picker_exercise" }
+                        ) { item ->
+                            val checked = selected.any { it.searchName == item.searchName }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(ControlShape)
                                     .clickable {
-                                        if (checked) selected.remove(name) else selected.add(name)
+                                        if (checked) {
+                                            selected.removeAll { it.searchName == item.searchName }
+                                        } else {
+                                            selected.add(item)
+                                        }
                                     }
-                                    .padding(vertical = 4.dp),
+                                    .padding(vertical = 6.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Checkbox(checked = checked, onCheckedChange = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = name, style = MaterialTheme.typography.bodyMedium)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.muscleTag} · ${item.unitLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }

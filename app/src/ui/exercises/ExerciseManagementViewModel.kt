@@ -5,6 +5,7 @@ import androidx.lifecycle.*
 import com.josegarcia.appgym.data.database.AppDatabase
 import com.josegarcia.appgym.data.queries.ExerciseCatalogDao
 import com.josegarcia.appgym.data.tables.ExerciseCatalog
+import com.josegarcia.appgym.util.ExerciseUtils
 
 class ExerciseManagementViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -19,17 +20,24 @@ class ExerciseManagementViewModel(application: Application) : AndroidViewModel(a
 
     fun insertExercise(name: String, unit: String, muscleTag: String) {
         AppDatabase.databaseWriteExecutor.execute {
-            val exercise = ExerciseCatalog(name, unit, muscleTag)
+            val exercise = ExerciseCatalog(
+                name = name.trim(),
+                defaultUnit = ExerciseUtils.normalizeUnitForStorage(unit),
+                muscleTag = normalizeMuscleTag(muscleTag)
+            )
             dao.insert(exercise)
         }
     }
 
-    fun updateExercise(id: Long, name: String, unit: String, muscleTag: String) {
+    fun updateExercise(existing: ExerciseCatalog, name: String, unit: String, muscleTag: String) {
         AppDatabase.databaseWriteExecutor.execute {
-            val exercise = ExerciseCatalog(name, unit, muscleTag).apply {
-                this.id = id
-            }
-            dao.update(exercise)
+            val updated = existing.copy(
+                name = name.trim(),
+                defaultUnit = ExerciseUtils.normalizeUnitForStorage(unit),
+                muscleTag = normalizeMuscleTag(muscleTag),
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.update(updated)
         }
     }
 

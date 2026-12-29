@@ -243,11 +243,15 @@ object SplitWizardSupport {
             draft.name = splitName
         }
         val draftRoutines = dm.getDraftRoutines()
+        if (routines.size != draftRoutines.size) {
+            dm.startDraft(draft, routines.map { it.copy() })
+        }
+        val syncedRoutines = dm.getDraftRoutines()
         routines.forEachIndexed { index, routine ->
-            if (index in draftRoutines.indices) {
-                draftRoutines[index].name = routine.name
-                draftRoutines[index].colorKey = routine.colorKey
-                draftRoutines[index].orderIndex = index + 1
+            if (index in syncedRoutines.indices) {
+                syncedRoutines[index].name = routine.name
+                syncedRoutines[index].colorKey = routine.colorKey
+                syncedRoutines[index].orderIndex = index + 1
             }
             dm.setExercises(index, exercisesByRoutine[index].orEmpty().map { it.copy() })
         }
@@ -329,6 +333,7 @@ object SplitWizardSupport {
         exercisesByRoutine: Map<Int, List<RoutineExercise>>,
         isInitialSetup: Boolean,
         deletedExercises: List<RoutineExercise> = emptyList(),
+        deletedRoutines: List<Routine> = emptyList(),
         onSaved: () -> Unit
     ) {
         AppDatabase.databaseWriteExecutor.execute {
@@ -347,6 +352,13 @@ object SplitWizardSupport {
                 }
                 routines.forEach { routine ->
                     affectedRoutineNames.add(routine.name.orEmpty())
+                }
+
+                for (deletedRoutine in deletedRoutines) {
+                    if (deletedRoutine.id > 0) {
+                        affectedRoutineNames.add(deletedRoutine.name.orEmpty())
+                        db.routineDao().delete(deletedRoutine)
+                    }
                 }
 
                 for (deleted in deletedExercises) {

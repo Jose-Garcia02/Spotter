@@ -1,7 +1,10 @@
 package com.josegarcia.appgym
 
 import androidx.lifecycle.SavedStateHandle
+import com.josegarcia.appgym.data.tables.Routine
+import com.josegarcia.appgym.data.tables.RoutineExercise
 import com.josegarcia.appgym.ui.splits.draftKeysForRoutines
+import com.josegarcia.appgym.ui.splits.removeDayAt
 import com.josegarcia.appgym.ui.workout.ExerciseEntry
 import com.josegarcia.appgym.ui.workout.SetEntry
 import com.josegarcia.appgym.ui.workout.WorkoutViewModel
@@ -65,5 +68,32 @@ class SplitEditorAndDraftTest {
 
         vm.cycleUnit(exerciseId)
         assertEquals(Constants.UNIT_KG, vm.exercises.first().unit)
+    }
+
+    @Test
+    fun removeDayAt_reindexesExercisesAndPreventsRemovingLastDay() {
+        val r0 = Routine(splitId = 1, name = "Upper A", id = 1)
+        val r1 = Routine(splitId = 1, name = "Lower A", id = 2)
+        val r2 = Routine(splitId = 1, name = "Upper B", id = 3)
+        val exMap = mapOf(
+            0 to listOf(RoutineExercise(1, "Press Banca", 1, 3, "kg")),
+            1 to listOf(RoutineExercise(2, "Sentadilla", 1, 4, "kg")),
+            2 to listOf(RoutineExercise(3, "Remo", 1, 3, "kg"))
+        )
+
+        val (afterMiddle, exAfterMiddle) = removeDayAt(listOf(r0, r1, r2), exMap, 1)
+        assertEquals(listOf("Upper A", "Upper B"), afterMiddle.map { it.name })
+        assertEquals(setOf(0, 1), exAfterMiddle.keys)
+        assertEquals("Press Banca", exAfterMiddle[0]?.first()?.exerciseName)
+        assertEquals("Remo", exAfterMiddle[1]?.first()?.exerciseName)
+
+        val (afterFirst, exAfterFirst) = removeDayAt(afterMiddle, exAfterMiddle, 0)
+        assertEquals(listOf("Upper B"), afterFirst.map { it.name })
+        assertEquals(setOf(0), exAfterFirst.keys)
+        assertEquals("Remo", exAfterFirst[0]?.first()?.exerciseName)
+
+        val (afterAttemptLast, exAfterAttemptLast) = removeDayAt(afterFirst, exAfterFirst, 0)
+        assertEquals(listOf("Upper B"), afterAttemptLast.map { it.name })
+        assertEquals("Remo", exAfterAttemptLast[0]?.first()?.exerciseName)
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.josegarcia.appgym.data.database.AppDatabase
 import com.josegarcia.appgym.ui.shared.SpotterEmptyState
+import com.josegarcia.appgym.ui.shared.SpotterTopBar
 import com.josegarcia.appgym.ui.splits.*
 
 @Composable
@@ -75,17 +76,10 @@ fun ConfigureSplitScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
-                    .statusBarsPadding()
             ) {
-                Text(
-                    text = "Configurar Rutina",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(16.dp)
+                SpotterTopBar(
+                    title = "Configurar rutina",
+                    onBack = handleBack
                 )
                 SpotterEmptyState(
                     icon = Icons.Default.Warning,
