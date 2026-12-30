@@ -3,7 +3,12 @@ package com.josegarcia.appgym.ui.workout
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -16,6 +21,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -77,6 +85,12 @@ fun TrackerScreen(
 
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val dismissFocusConnection = remember(focusManager) {
+        createUserDragDismissFocusConnection {
+            focusManager.clearFocus(force = true)
+        }
+    }
 
     // Initialize tracker (routine template or existing session)
     LaunchedEffect(routineId, routineName, sessionId) {
@@ -132,13 +146,6 @@ fun TrackerScreen(
         }
     }
 
-    // Hide keyboard while scrolling the exercise list (Micro-Modulo 6.3)
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            focusManager.clearFocus(force = true)
-        }
-    }
-
     fun handleBack() {
         if (viewModel.hasData()) {
             showBackDialog = true
@@ -157,9 +164,8 @@ fun TrackerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .imePadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
             // Header "Entrenando: <rutina>" (activity_tracker.xml -> tvRoutineTitle)
             Text(
                 text = stringResource(R.string.tracker_title_format, currentRoutineName),
@@ -183,15 +189,21 @@ fun TrackerScreen(
                 if (ready) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 100.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(dismissFocusConnection),
+                        contentPadding = PaddingValues(
+                            bottom = computeTrackerListBottomPadding(isImeVisible)
+                        )
                     ) {
-                        items(
+                        itemsIndexed(
                             items = exercises,
-                            key = { exercise -> exercise.id }
-                        ) { exercise ->
+                            key = { _, exercise -> exercise.id }
+                        ) { exerciseIndex, exercise ->
                             ExerciseCard(
                                 exercise = exercise,
+                                exerciseIndex = exerciseIndex,
+                                exerciseCount = exercises.size,
                                 accentColor = accentColor,
                                 onCycleUnit = {
                                     val nextUnit = when (exercise.unit) {
@@ -244,51 +256,63 @@ fun TrackerScreen(
         }
 
         // FABs (activity_tracker.xml -> btnAddExercise / btnFinishWorkout)
-        Box(
+        AnimatedVisibility(
+            visible = !isImeVisible,
+            enter = fadeIn(animationSpec = tween(220)) + slideInVertically(
+                animationSpec = tween(220),
+                initialOffsetY = { it / 2 }
+            ),
+            exit = fadeOut(animationSpec = tween(160)) + slideOutVertically(
+                animationSpec = tween(160),
+                targetOffsetY = { it / 2 }
+            ),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(16.dp)
         ) {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    saveDraft(context, viewModel)
-                    onOpenExerciseSelection()
-                },
-                modifier = Modifier.align(Alignment.BottomStart),
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null
-                    )
-                },
-                text = {
-                    Text(
-                        text = stringResource(R.string.add_exercise),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                containerColor = secondaryAccent,
-                contentColor = Color.White
-            )
-            ExtendedFloatingActionButton(
-                onClick = { showSaveConfirm = true },
-                modifier = Modifier.align(Alignment.BottomEnd),
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Save,
-                        contentDescription = null
-                    )
-                },
-                text = {
-                    Text(
-                        text = stringResource(R.string.finish_workout),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                containerColor = accentColor,
-                contentColor = Color.White
-            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        saveDraft(context, viewModel)
+                        onOpenExerciseSelection()
+                    },
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.add_exercise),
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    containerColor = secondaryAccent,
+                    contentColor = Color.White
+                )
+                ExtendedFloatingActionButton(
+                    onClick = { showSaveConfirm = true },
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = null
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.finish_workout),
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    containerColor = accentColor,
+                    contentColor = Color.White
+                )
+            }
         }
     }
 
@@ -422,6 +446,8 @@ fun TrackerScreen(
 @Composable
 private fun ExerciseCard(
     exercise: ExerciseUiState,
+    exerciseIndex: Int,
+    exerciseCount: Int,
     accentColor: Color,
     onCycleUnit: () -> Unit,
     onAddSet: () -> Unit,
@@ -448,7 +474,8 @@ private fun ExerciseCard(
             .combinedClickable(
                 onClick = {},
                 onLongClick = onDeleteExercise
-            ),
+            )
+            .focusProperties { canFocus = false },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -480,6 +507,7 @@ private fun ExerciseCard(
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onCycleUnit)
+                        .focusProperties { canFocus = false }
                 ) {
                     Text(
                         text = exercise.unit.uppercase(Locale.getDefault()),
@@ -533,6 +561,9 @@ private fun ExerciseCard(
                 key(set.id) {
                     SetRow(
                         exercise = exercise,
+                        exerciseIndex = exerciseIndex,
+                        exerciseCount = exerciseCount,
+                        setCount = exercise.sets.size,
                         setIndex = setIndex,
                         set = set,
                         accentColor = accentColor,
@@ -548,7 +579,8 @@ private fun ExerciseCard(
                 onClick = onAddSet,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 4.dp)
+                    .focusProperties { canFocus = false },
                 colors = ButtonDefaults.textButtonColors(contentColor = accentColor)
             ) {
                 Text("+ Agregar Serie")
@@ -560,6 +592,9 @@ private fun ExerciseCard(
 @Composable
 private fun SetRow(
     exercise: ExerciseUiState,
+    exerciseIndex: Int,
+    exerciseCount: Int,
+    setCount: Int,
     setIndex: Int,
     set: SetUiState,
     accentColor: Color,
@@ -573,6 +608,7 @@ private fun SetRow(
     var repsText by remember(set.id) {
         mutableStateOf(if (set.reps > 0) set.reps.toString() else "")
     }
+    val focusManager = LocalFocusManager.current
 
     val headerKg = stringResource(R.string.header_kg)
     val headerLbs = stringResource(R.string.header_lbs)
@@ -629,6 +665,16 @@ private fun SetRow(
             placeholder = weightHint,
             keyboardType = KeyboardType.Decimal,
             accentColor = accentColor,
+            imeAction = resolveNumericFieldImeAction(
+                exerciseIndex,
+                exerciseCount,
+                setIndex,
+                setCount,
+                isRepsField = false
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { focusManager.moveFocus(FocusDirection.Next) }
+            ),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp)
@@ -643,13 +689,26 @@ private fun SetRow(
             placeholder = "0",
             keyboardType = KeyboardType.Number,
             accentColor = accentColor,
+            imeAction = resolveNumericFieldImeAction(
+                exerciseIndex,
+                exerciseCount,
+                setIndex,
+                setCount,
+                isRepsField = true
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { focusManager.moveFocus(FocusDirection.Next) },
+                onDone = { focusManager.clearFocus() }
+            ),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp)
         )
         IconButton(
             onClick = onDelete,
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier
+                .size(32.dp)
+                .focusProperties { canFocus = false }
         ) {
             Icon(
                 imageVector = Icons.Default.Delete,
@@ -668,6 +727,8 @@ private fun NumericField(
     placeholder: String,
     keyboardType: KeyboardType,
     accentColor: Color,
+    imeAction: ImeAction = ImeAction.Next,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
     modifier: Modifier = Modifier
 ) {
     BasicTextField(
@@ -681,8 +742,9 @@ private fun NumericField(
         ),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
-            imeAction = ImeAction.Done
+            imeAction = imeAction
         ),
+        keyboardActions = keyboardActions,
         cursorBrush = SolidColor(accentColor),
         modifier = modifier.height(40.dp),
         decorationBox = { innerTextField ->
