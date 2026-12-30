@@ -469,13 +469,7 @@ private fun ExerciseCard(
     }
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = {},
-                onLongClick = onDeleteExercise
-            )
-            .focusProperties { canFocus = false },
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -500,14 +494,19 @@ private fun ExerciseCard(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .weight(1f)
+                        .focusProperties { canFocus = false }
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = onDeleteExercise
+                        )
                         .padding(bottom = 8.dp)
                 )
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onCycleUnit)
                         .focusProperties { canFocus = false }
+                        .clickable(onClick = onCycleUnit)
                 ) {
                     Text(
                         text = exercise.unit.uppercase(Locale.getDefault()),
@@ -542,18 +541,23 @@ private fun ExerciseCard(
                 )
                 Text(
                     text = weightHeader,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
                     textAlign = TextAlign.Center,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = stringResource(R.string.reps_label),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
                     textAlign = TextAlign.Center,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(modifier = Modifier.width(32.dp))
             }
 
             // Series
