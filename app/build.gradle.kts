@@ -14,8 +14,8 @@ android {
         applicationId = "com.josegarcia.appgym"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.6"
+        versionCode = 4
+        versionName = "1.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
