@@ -26,12 +26,14 @@ internal fun resolveNumericFieldImeAction(
     }
 }
 
+internal const val USER_DRAG_DISMISS_THRESHOLD_PX = 24f
+
 internal fun createUserDragDismissFocusConnection(
     onDismissFocus: () -> Unit
 ): NestedScrollConnection {
     return object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput && abs(available.y) > 4f) {
+            if (source == NestedScrollSource.UserInput && abs(available.y) > USER_DRAG_DISMISS_THRESHOLD_PX) {
                 onDismissFocus()
             }
             return Offset.Zero

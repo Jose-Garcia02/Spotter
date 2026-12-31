@@ -91,8 +91,8 @@ class WorkoutKeyboardSupportTest {
             dismissFocusCalls++
         }
 
-        connection.onPreScroll(Offset(x = 0f, y = 4f), NestedScrollSource.UserInput)
-        connection.onPreScroll(Offset(x = 0f, y = -4f), NestedScrollSource.UserInput)
+        connection.onPreScroll(Offset(x = 0f, y = USER_DRAG_DISMISS_THRESHOLD_PX), NestedScrollSource.UserInput)
+        connection.onPreScroll(Offset(x = 0f, y = -USER_DRAG_DISMISS_THRESHOLD_PX), NestedScrollSource.UserInput)
 
         assertEquals(0, dismissFocusCalls)
     }
@@ -105,11 +105,11 @@ class WorkoutKeyboardSupportTest {
         }
 
         val positiveScrollResult = connection.onPreScroll(
-            Offset(x = 0f, y = 4.1f),
+            Offset(x = 0f, y = USER_DRAG_DISMISS_THRESHOLD_PX + 0.1f),
             NestedScrollSource.UserInput
         )
         val negativeScrollResult = connection.onPreScroll(
-            Offset(x = 0f, y = -4.1f),
+            Offset(x = 0f, y = -(USER_DRAG_DISMISS_THRESHOLD_PX + 0.1f)),
             NestedScrollSource.UserInput
         )
 

@@ -13,6 +13,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.*
 import androidx.compose.material.icons.Icons
@@ -23,7 +25,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -467,9 +471,17 @@ private fun ExerciseCard(
             else -> headerKg
         }
     }
+    var hasFocusedField by remember { mutableStateOf(false) }
+    val pinnableContainer = LocalPinnableContainer.current
+    DisposableEffect(hasFocusedField, pinnableContainer) {
+        val handle = if (hasFocusedField) pinnableContainer?.pin() else null
+        onDispose { handle?.release() }
+    }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { hasFocusedField = it.hasFocus },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -735,6 +747,16 @@ private fun NumericField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     modifier: Modifier = Modifier
 ) {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    var isFocused by remember { mutableStateOf(false) }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+
+    LaunchedEffect(isFocused, imeBottom) {
+        if (isFocused && imeBottom > 0) {
+            bringIntoViewRequester.bringIntoView()
+        }
+    }
+
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -750,7 +772,10 @@ private fun NumericField(
         ),
         keyboardActions = keyboardActions,
         cursorBrush = SolidColor(accentColor),
-        modifier = modifier.height(40.dp),
+        modifier = modifier
+            .height(40.dp)
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .onFocusChanged { isFocused = it.isFocused },
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier
