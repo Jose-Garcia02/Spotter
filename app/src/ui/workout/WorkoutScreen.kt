@@ -12,7 +12,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +26,6 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -87,7 +85,7 @@ fun TrackerScreen(
         transitionReady = true
     }
 
-    val listState = rememberLazyListState()
+    val scrollState = rememberScrollState()
     val focusManager = LocalFocusManager.current
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val dismissFocusConnection = remember(focusManager) {
@@ -191,59 +189,58 @@ fun TrackerScreen(
                     .weight(1f)
             ) { ready ->
                 if (ready) {
-                    LazyColumn(
-                        state = listState,
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .nestedScroll(dismissFocusConnection),
-                        contentPadding = PaddingValues(
-                            bottom = computeTrackerListBottomPadding(isImeVisible)
-                        )
+                            .nestedScroll(dismissFocusConnection)
+                            .verticalScroll(scrollState)
                     ) {
-                        itemsIndexed(
-                            items = exercises,
-                            key = { _, exercise -> exercise.id }
-                        ) { exerciseIndex, exercise ->
-                            ExerciseCard(
-                                exercise = exercise,
-                                exerciseIndex = exerciseIndex,
-                                exerciseCount = exercises.size,
-                                accentColor = accentColor,
-                                onCycleUnit = {
-                                    val nextUnit = when (exercise.unit) {
-                                        Constants.UNIT_KG -> Constants.UNIT_LBS
-                                        Constants.UNIT_LBS -> Constants.UNIT_PLACAS
-                                        else -> Constants.UNIT_KG
-                                    }
-                                    viewModel.cycleUnit(exercise.id)
-                                    Toast.makeText(
-                                        context,
-                                        "Unidad cambiada a $nextUnit",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
-                                onAddSet = { viewModel.addSet(exercise.id) },
-                                onUpdateWeight = { setId, weight ->
-                                    viewModel.updateSetWeight(exercise.id, setId, weight)
-                                },
-                                onUpdateReps = { setId, reps ->
-                                    viewModel.updateSetReps(exercise.id, setId, reps)
-                                },
-                                onDeleteSet = { setId ->
-                                    val removedExercise =
-                                        viewModel.removeSet(exercise.id, setId)
-                                    if (removedExercise) {
+                        exercises.forEachIndexed { exerciseIndex, exercise ->
+                            key(exercise.id) {
+                                ExerciseCard(
+                                    exercise = exercise,
+                                    exerciseIndex = exerciseIndex,
+                                    exerciseCount = exercises.size,
+                                    accentColor = accentColor,
+                                    onCycleUnit = {
+                                        val nextUnit = when (exercise.unit) {
+                                            Constants.UNIT_KG -> Constants.UNIT_LBS
+                                            Constants.UNIT_LBS -> Constants.UNIT_PLACAS
+                                            else -> Constants.UNIT_KG
+                                        }
+                                        viewModel.cycleUnit(exercise.id)
                                         Toast.makeText(
                                             context,
-                                            "Ejercicio eliminado de la sesión",
+                                            "Unidad cambiada a $nextUnit",
                                             Toast.LENGTH_SHORT
                                         ).show()
-                                    }
-                                },
-                                onDeleteExercise = { exerciseToDelete = exercise },
-                                modifier = Modifier.padding(8.dp)
-                            )
+                                    },
+                                    onAddSet = { viewModel.addSet(exercise.id) },
+                                    onUpdateWeight = { setId, weight ->
+                                        viewModel.updateSetWeight(exercise.id, setId, weight)
+                                    },
+                                    onUpdateReps = { setId, reps ->
+                                        viewModel.updateSetReps(exercise.id, setId, reps)
+                                    },
+                                    onDeleteSet = { setId ->
+                                        val removedExercise =
+                                            viewModel.removeSet(exercise.id, setId)
+                                        if (removedExercise) {
+                                            Toast.makeText(
+                                                context,
+                                                "Ejercicio eliminado de la sesión",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    onDeleteExercise = { exerciseToDelete = exercise },
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
                         }
+                        Spacer(
+                            modifier = Modifier.height(computeTrackerListBottomPadding(isImeVisible))
+                        )
                     }
                 } else {
                     Box(
@@ -471,17 +468,9 @@ private fun ExerciseCard(
             else -> headerKg
         }
     }
-    var hasFocusedField by remember { mutableStateOf(false) }
-    val pinnableContainer = LocalPinnableContainer.current
-    DisposableEffect(hasFocusedField, pinnableContainer) {
-        val handle = if (hasFocusedField) pinnableContainer?.pin() else null
-        onDispose { handle?.release() }
-    }
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { hasFocusedField = it.hasFocus },
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
