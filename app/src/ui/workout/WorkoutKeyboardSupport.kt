@@ -1,43 +1,45 @@
 package com.josegarcia.appgym.ui.workout
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
+
+internal data class WorkoutFieldTarget(
+    val exerciseIndex: Int,
+    val setIndex: Int,
+    val isRepsField: Boolean
+)
+
+internal fun findNextSameColumnTarget(
+    setCountsByExercise: List<Int>,
+    exerciseIndex: Int,
+    setIndex: Int,
+    isRepsField: Boolean
+): WorkoutFieldTarget? {
+    if (exerciseIndex !in setCountsByExercise.indices) return null
+    if (setIndex + 1 < setCountsByExercise[exerciseIndex]) {
+        return WorkoutFieldTarget(exerciseIndex, setIndex + 1, isRepsField)
+    }
+    for (nextExercise in (exerciseIndex + 1) until setCountsByExercise.size) {
+        if (setCountsByExercise[nextExercise] > 0) {
+            return WorkoutFieldTarget(nextExercise, 0, isRepsField)
+        }
+    }
+    return null
+}
 
 internal fun resolveNumericFieldImeAction(
+    setCountsByExercise: List<Int>,
     exerciseIndex: Int,
-    exerciseCount: Int,
     setIndex: Int,
-    setCount: Int,
     isRepsField: Boolean
 ): ImeAction {
     return if (
-        isRepsField &&
-        exerciseIndex == exerciseCount - 1 &&
-        setIndex == setCount - 1
+        findNextSameColumnTarget(setCountsByExercise, exerciseIndex, setIndex, isRepsField) != null
     ) {
-        ImeAction.Done
-    } else {
         ImeAction.Next
-    }
-}
-
-internal const val USER_DRAG_DISMISS_THRESHOLD_PX = 24f
-
-internal fun createUserDragDismissFocusConnection(
-    onDismissFocus: () -> Unit
-): NestedScrollConnection {
-    return object : NestedScrollConnection {
-        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput && abs(available.y) > USER_DRAG_DISMISS_THRESHOLD_PX) {
-                onDismissFocus()
-            }
-            return Offset.Zero
-        }
+    } else {
+        ImeAction.Done
     }
 }
 

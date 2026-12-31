@@ -1,65 +1,66 @@
 package com.josegarcia.appgym.ui.workout
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WorkoutKeyboardSupportTest {
     @Test
-    fun weightFieldAlwaysReturnsNextOnLastSetOfLastExercise() {
-        val imeAction = resolveNumericFieldImeAction(
-            exerciseIndex = 2,
-            exerciseCount = 3,
-            setIndex = 4,
-            setCount = 5,
-            isRepsField = false
-        )
+    fun weightFieldMovesDownSameColumnWithinExercise() {
+        val counts = listOf(3, 2, 3)
 
-        assertEquals(ImeAction.Next, imeAction)
+        val next = findNextSameColumnTarget(counts, exerciseIndex = 0, setIndex = 0, isRepsField = false)
+
+        assertEquals(WorkoutFieldTarget(0, 1, isRepsField = false), next)
+        assertEquals(ImeAction.Next, resolveNumericFieldImeAction(counts, 0, 0, isRepsField = false))
     }
 
     @Test
-    fun intermediateRepsFieldReturnsNext() {
-        val imeAction = resolveNumericFieldImeAction(
-            exerciseIndex = 0,
-            exerciseCount = 3,
-            setIndex = 1,
-            setCount = 5,
-            isRepsField = true
-        )
+    fun weightFieldJumpsToNextExerciseFirstSetSameColumn() {
+        val counts = listOf(3, 2, 3)
 
-        assertEquals(ImeAction.Next, imeAction)
+        val next = findNextSameColumnTarget(counts, exerciseIndex = 0, setIndex = 2, isRepsField = false)
+
+        assertEquals(WorkoutFieldTarget(1, 0, isRepsField = false), next)
+        assertEquals(ImeAction.Next, resolveNumericFieldImeAction(counts, 0, 2, isRepsField = false))
     }
 
     @Test
-    fun lastRepsOfNonLastExerciseReturnsNext() {
-        val imeAction = resolveNumericFieldImeAction(
-            exerciseIndex = 1,
-            exerciseCount = 3,
-            setIndex = 4,
-            setCount = 5,
-            isRepsField = true
-        )
+    fun weightFieldOnLastSetOfLastExerciseReturnsNullAndDone() {
+        val counts = listOf(3, 2, 3)
 
-        assertEquals(ImeAction.Next, imeAction)
+        val next = findNextSameColumnTarget(counts, exerciseIndex = 2, setIndex = 2, isRepsField = false)
+
+        assertNull(next)
+        assertEquals(ImeAction.Done, resolveNumericFieldImeAction(counts, 2, 2, isRepsField = false))
     }
 
     @Test
-    fun lastRepsOfLastExerciseReturnsDone() {
-        val imeAction = resolveNumericFieldImeAction(
-            exerciseIndex = 2,
-            exerciseCount = 3,
-            setIndex = 4,
-            setCount = 5,
-            isRepsField = true
-        )
+    fun repsFieldMovesDownSameColumnAndAcrossExercises() {
+        val counts = listOf(2, 3)
 
-        assertEquals(ImeAction.Done, imeAction)
+        assertEquals(
+            WorkoutFieldTarget(0, 1, isRepsField = true),
+            findNextSameColumnTarget(counts, exerciseIndex = 0, setIndex = 0, isRepsField = true)
+        )
+        assertEquals(
+            WorkoutFieldTarget(1, 0, isRepsField = true),
+            findNextSameColumnTarget(counts, exerciseIndex = 0, setIndex = 1, isRepsField = true)
+        )
+        assertNull(findNextSameColumnTarget(counts, exerciseIndex = 1, setIndex = 2, isRepsField = true))
+        assertEquals(ImeAction.Done, resolveNumericFieldImeAction(counts, 1, 2, isRepsField = true))
+    }
+
+    @Test
+    fun skipsIntermediateExerciseWithZeroSets() {
+        val counts = listOf(2, 0, 1)
+
+        val next = findNextSameColumnTarget(counts, exerciseIndex = 0, setIndex = 1, isRepsField = false)
+
+        assertEquals(WorkoutFieldTarget(2, 0, isRepsField = false), next)
+        assertEquals(ImeAction.Next, resolveNumericFieldImeAction(counts, 0, 1, isRepsField = false))
     }
 
     @Test
@@ -70,51 +71,5 @@ class WorkoutKeyboardSupportTest {
     @Test
     fun trackerListBottomPaddingIsHundredDpWhenImeIsNotVisible() {
         assertEquals(100.dp, computeTrackerListBottomPadding(isImeVisible = false))
-    }
-
-    @Test
-    fun nonUserInputScrollDoesNotDismissFocus() {
-        var dismissFocusCalled = false
-        val connection = createUserDragDismissFocusConnection {
-            dismissFocusCalled = true
-        }
-
-        connection.onPreScroll(Offset(x = 0f, y = 10f), NestedScrollSource.SideEffect)
-
-        assertFalse(dismissFocusCalled)
-    }
-
-    @Test
-    fun userInputScrollAtOrBelowThresholdDoesNotDismissFocus() {
-        var dismissFocusCalls = 0
-        val connection = createUserDragDismissFocusConnection {
-            dismissFocusCalls++
-        }
-
-        connection.onPreScroll(Offset(x = 0f, y = USER_DRAG_DISMISS_THRESHOLD_PX), NestedScrollSource.UserInput)
-        connection.onPreScroll(Offset(x = 0f, y = -USER_DRAG_DISMISS_THRESHOLD_PX), NestedScrollSource.UserInput)
-
-        assertEquals(0, dismissFocusCalls)
-    }
-
-    @Test
-    fun userInputScrollAboveThresholdDismissesFocusAndReturnsZero() {
-        var dismissFocusCalls = 0
-        val connection = createUserDragDismissFocusConnection {
-            dismissFocusCalls++
-        }
-
-        val positiveScrollResult = connection.onPreScroll(
-            Offset(x = 0f, y = USER_DRAG_DISMISS_THRESHOLD_PX + 0.1f),
-            NestedScrollSource.UserInput
-        )
-        val negativeScrollResult = connection.onPreScroll(
-            Offset(x = 0f, y = -(USER_DRAG_DISMISS_THRESHOLD_PX + 0.1f)),
-            NestedScrollSource.UserInput
-        )
-
-        assertEquals(2, dismissFocusCalls)
-        assertTrue(positiveScrollResult == Offset.Zero)
-        assertTrue(negativeScrollResult == Offset.Zero)
     }
 }

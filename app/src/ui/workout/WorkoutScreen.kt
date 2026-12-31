@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -22,10 +24,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
-import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.*
@@ -47,9 +50,13 @@ import com.josegarcia.appgym.ui.shared.SpotterConfirmDialog
 import com.josegarcia.appgym.ui.theme.LocalIsDarkTheme
 import com.josegarcia.appgym.util.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import java.util.Locale
 
 private val draftGson = Gson()
+private val ExerciseCardShape = RoundedCornerShape(12.dp)
+private val FieldShape = RoundedCornerShape(8.dp)
 
 @Composable
 fun TrackerScreen(
@@ -65,7 +72,6 @@ fun TrackerScreen(
     val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
     val accentColor = RoutineColor.resolveComposeColor(RoutineColor.PRIMARY_ACCENT, isDark)
-    val secondaryAccent = RoutineColor.resolveComposeColor(RoutineColor.SECONDARY_ACCENT, isDark)
 
     val exercises = viewModel.exercises
     val isLoaded = viewModel.isLoaded
@@ -87,10 +93,27 @@ fun TrackerScreen(
 
     val scrollState = rememberScrollState()
     val focusManager = LocalFocusManager.current
-    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val dismissFocusConnection = remember(focusManager) {
-        createUserDragDismissFocusConnection {
-            focusManager.clearFocus(force = true)
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
+    val isImeVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    val bottomSpacerHeight by animateDpAsState(
+        targetValue = computeTrackerListBottomPadding(isImeVisible),
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "trackerBottomSpacer"
+    )
+    val fieldRequesters = remember { mutableMapOf<WorkoutFieldTarget, FocusRequester>() }
+    val setCountsByExercise = exercises.map { it.sets.size }
+    val getFieldRequester: (WorkoutFieldTarget) -> FocusRequester = remember {
+        { target -> fieldRequesters.getOrPut(target) { FocusRequester() } }
+    }
+    val moveToNextInColumn: (Int, Int, Boolean) -> Unit = { exIdx, setIdx, isReps ->
+        val next = findNextSameColumnTarget(setCountsByExercise, exIdx, setIdx, isReps)
+        if (next != null) {
+            fieldRequesters[next]?.requestFocus()
+        } else {
+            focusManager.clearFocus()
         }
     }
 
@@ -192,7 +215,6 @@ fun TrackerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .nestedScroll(dismissFocusConnection)
                             .verticalScroll(scrollState)
                     ) {
                         exercises.forEachIndexed { exerciseIndex, exercise ->
@@ -200,7 +222,9 @@ fun TrackerScreen(
                                 ExerciseCard(
                                     exercise = exercise,
                                     exerciseIndex = exerciseIndex,
-                                    exerciseCount = exercises.size,
+                                    setCountsByExercise = setCountsByExercise,
+                                    getFieldRequester = getFieldRequester,
+                                    onMoveNextInColumn = moveToNextInColumn,
                                     accentColor = accentColor,
                                     onCycleUnit = {
                                         val nextUnit = when (exercise.unit) {
@@ -239,7 +263,7 @@ fun TrackerScreen(
                             }
                         }
                         Spacer(
-                            modifier = Modifier.height(computeTrackerListBottomPadding(isImeVisible))
+                            modifier = Modifier.height(bottomSpacerHeight)
                         )
                     }
                 } else {
@@ -259,60 +283,89 @@ fun TrackerScreen(
         // FABs (activity_tracker.xml -> btnAddExercise / btnFinishWorkout)
         AnimatedVisibility(
             visible = !isImeVisible,
-            enter = fadeIn(animationSpec = tween(220)) + slideInVertically(
-                animationSpec = tween(220),
-                initialOffsetY = { it / 2 }
-            ),
-            exit = fadeOut(animationSpec = tween(160)) + slideOutVertically(
-                animationSpec = tween(160),
-                targetOffsetY = { it / 2 }
-            ),
+            enter = fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                slideInVertically(
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it }
+                ),
+            exit = fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
+                slideOutVertically(
+                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it }
+                ),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(16.dp)
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        saveDraft(context, viewModel)
-                        onOpenExerciseSelection()
-                    },
-                    modifier = Modifier.align(Alignment.BottomStart),
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.add_exercise),
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    containerColor = secondaryAccent,
-                    contentColor = Color.White
-                )
-                ExtendedFloatingActionButton(
-                    onClick = { showSaveConfirm = true },
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Save,
-                            contentDescription = null
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.finish_workout),
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    containerColor = accentColor,
-                    contentColor = Color.White
-                )
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                tonalElevation = 0.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                saveDraft(context, viewModel)
+                                onOpenExerciseSelection()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.add_exercise),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { showSaveConfirm = true },
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Save,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.finish_workout),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -448,7 +501,9 @@ fun TrackerScreen(
 private fun ExerciseCard(
     exercise: ExerciseUiState,
     exerciseIndex: Int,
-    exerciseCount: Int,
+    setCountsByExercise: List<Int>,
+    getFieldRequester: (WorkoutFieldTarget) -> FocusRequester,
+    onMoveNextInColumn: (Int, Int, Boolean) -> Unit,
     accentColor: Color,
     onCycleUnit: () -> Unit,
     onAddSet: () -> Unit,
@@ -471,7 +526,7 @@ private fun ExerciseCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = ExerciseCardShape,
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -504,7 +559,7 @@ private fun ExerciseCard(
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(FieldShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .focusProperties { canFocus = false }
                         .clickable(onClick = onCycleUnit)
@@ -567,8 +622,9 @@ private fun ExerciseCard(
                     SetRow(
                         exercise = exercise,
                         exerciseIndex = exerciseIndex,
-                        exerciseCount = exerciseCount,
-                        setCount = exercise.sets.size,
+                        setCountsByExercise = setCountsByExercise,
+                        getFieldRequester = getFieldRequester,
+                        onMoveNextInColumn = onMoveNextInColumn,
                         setIndex = setIndex,
                         set = set,
                         accentColor = accentColor,
@@ -598,8 +654,9 @@ private fun ExerciseCard(
 private fun SetRow(
     exercise: ExerciseUiState,
     exerciseIndex: Int,
-    exerciseCount: Int,
-    setCount: Int,
+    setCountsByExercise: List<Int>,
+    getFieldRequester: (WorkoutFieldTarget) -> FocusRequester,
+    onMoveNextInColumn: (Int, Int, Boolean) -> Unit,
     setIndex: Int,
     set: SetUiState,
     accentColor: Color,
@@ -661,6 +718,7 @@ private fun SetRow(
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        val weightTarget = WorkoutFieldTarget(exerciseIndex, setIndex, isRepsField = false)
         NumericField(
             value = weightText,
             onValueChange = { newValue ->
@@ -671,19 +729,21 @@ private fun SetRow(
             keyboardType = KeyboardType.Decimal,
             accentColor = accentColor,
             imeAction = resolveNumericFieldImeAction(
+                setCountsByExercise,
                 exerciseIndex,
-                exerciseCount,
                 setIndex,
-                setCount,
                 isRepsField = false
             ),
             keyboardActions = KeyboardActions(
-                onNext = { focusManager.moveFocus(FocusDirection.Next) }
+                onNext = { onMoveNextInColumn(exerciseIndex, setIndex, false) },
+                onDone = { focusManager.clearFocus() }
             ),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp)
+                .focusRequester(getFieldRequester(weightTarget))
         )
+        val repsTarget = WorkoutFieldTarget(exerciseIndex, setIndex, isRepsField = true)
         NumericField(
             value = repsText,
             onValueChange = { newValue ->
@@ -695,19 +755,19 @@ private fun SetRow(
             keyboardType = KeyboardType.Number,
             accentColor = accentColor,
             imeAction = resolveNumericFieldImeAction(
+                setCountsByExercise,
                 exerciseIndex,
-                exerciseCount,
                 setIndex,
-                setCount,
                 isRepsField = true
             ),
             keyboardActions = KeyboardActions(
-                onNext = { focusManager.moveFocus(FocusDirection.Next) },
+                onNext = { onMoveNextInColumn(exerciseIndex, setIndex, true) },
                 onDone = { focusManager.clearFocus() }
             ),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp)
+                .focusRequester(getFieldRequester(repsTarget))
         )
         IconButton(
             onClick = onDelete,
@@ -738,12 +798,17 @@ private fun NumericField(
 ) {
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
     var isFocused by remember { mutableStateOf(false) }
-    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
 
-    LaunchedEffect(isFocused, imeBottom) {
-        if (isFocused && imeBottom > 0) {
-            bringIntoViewRequester.bringIntoView()
-        }
+    LaunchedEffect(isFocused) {
+        if (!isFocused) return@LaunchedEffect
+        snapshotFlow { imeInsets.getBottom(density) }
+            .filter { it > 0 }
+            .collectLatest {
+                delay(60)
+                bringIntoViewRequester.bringIntoView()
+            }
     }
 
     BasicTextField(
@@ -771,7 +836,7 @@ private fun NumericField(
                     .fillMaxSize()
                     .background(
                         MaterialTheme.colorScheme.surfaceVariant,
-                        RoundedCornerShape(8.dp)
+                        FieldShape
                     )
                     .padding(4.dp),
                 contentAlignment = Alignment.Center
